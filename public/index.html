@@ -516,31 +516,39 @@ formPinReportes.addEventListener('submit', async (evento) => {
 </script>
 <script src="/logout.js" defer></script>
 
+
 <script>
 (function () {
-    const buscador = document.getElementById('busquedaPrincipal');
-    const botonBuscar = document.getElementById('btnBuscarPrincipal');
+    "use strict";
 
-    const panel = document.getElementById('resultadoBusquedaPrincipal');
-    const estado = document.getElementById('estadoBusquedaPrincipal');
+    /* ==========================================
+       ELEMENTOS DEL BUSCADOR
+    ========================================== */
 
-    const bloqueCausas = document.getElementById('bloqueCausasPrincipal');
-    const listaCausas = document.getElementById('causasBusquedaPrincipal');
-    const listaCasos = document.getElementById('casosBusquedaPrincipal');
+    const buscador = document.getElementById("busquedaPrincipal");
+    const botonBuscar = document.getElementById("btnBuscarPrincipal");
 
-    const botonesModo = document.querySelectorAll('[data-search-mode]');
+    const panel = document.getElementById("resultadoBusquedaPrincipal");
+    const estado = document.getElementById("estadoBusquedaPrincipal");
 
-    if (!buscador || !botonBuscar || !panel) {
-        console.error('No se encontró el panel de búsqueda principal.');
+    const listaCausas = document.getElementById("causasBusquedaPrincipal");
+    const listaCasos = document.getElementById("casosBusquedaPrincipal");
+
+    const botonesModo = document.querySelectorAll("[data-search-mode]");
+
+    if (!buscador || !botonBuscar || !panel ||
+        !estado || !listaCausas || !listaCasos) {
+        console.error("No se encontraron todos los elementos del buscador J&D.");
         return;
     }
 
-    let modo = 'diagnostico';
-    let temporizador = null;
+    let modo = "diagnostico";
     let numeroConsulta = 0;
 
-    // Insertar texto como texto, no como HTML:
-    // los datos de clientes y órdenes no deben interpretarse como código.
+    /* ==========================================
+       FUNCIONES AUXILIARES
+    ========================================== */
+
     function crearElemento(etiqueta, clase, texto) {
         const elemento = document.createElement(etiqueta);
 
@@ -548,246 +556,492 @@ formPinReportes.addEventListener('submit', async (evento) => {
             elemento.className = clase;
         }
 
-        elemento.textContent = texto || '';
+        elemento.textContent = texto || "";
 
         return elemento;
     }
 
-    function mostrarVacio(contenedor, texto) {
+    function mostrarVacio(contenedor, mensaje) {
         contenedor.replaceChildren(
-            crearElemento('p', '', texto)
+            crearElemento("p", "", mensaje)
         );
     }
 
-    
-function mostrarCausas(causas) {
-    listaCausas.replaceChildren();
+    /* ==========================================
+       MOSTRAR CAUSAS DEL HISTORIAL
+    ========================================== */
 
-    if (!causas.length) {
-        mostrarVacio(
-            listaCausas,
-            'No hay sugerencias disponibles para esta consulta.'
-        );
-        return;
+    function mostrarCausas(causas) {
+        listaCausas.replaceChildren();
+
+        if (!Array.isArray(causas) || causas.length === 0) {
+            mostrarVacio(
+                listaCausas,
+                "No hay sugerencias disponibles para esta consulta."
+            );
+            return;
+        }
+
+        causas.forEach(causa => {
+            const tarjeta = crearElemento(
+                "article",
+                "main-smart-cause"
+            );
+
+            tarjeta.append(
+                crearElemento("strong", "", causa.titulo),
+                crearElemento("p", "", causa.detalle)
+            );
+
+            const solucion = crearElemento(
+                "div",
+                "main-smart-solution"
+            );
+
+            solucion.append(
+                crearElemento("strong", "", "SOLUCIÓN SUGERIDA"),
+                crearElemento(
+                    "p",
+                    "",
+                    causa.solucion ||
+                    "Inspeccionar el sistema relacionado antes de decidir la reparación."
+                )
+            );
+
+            tarjeta.appendChild(solucion);
+            listaCausas.appendChild(tarjeta);
+        });
     }
 
-    causas.forEach(causa => {
-        const tarjeta = crearElemento(
-            'article',
-            'main-smart-cause'
-        );
+    /* ==========================================
+       MOSTRAR CASOS ANTERIORES DEL TALLER
+    ========================================== */
 
-        tarjeta.append(
-            crearElemento('strong', '', causa.titulo),
-            crearElemento('p', '', causa.detalle)
-        );
+    function mostrarCasos(casos) {
+        listaCasos.replaceChildren();
 
-        const solucion = crearElemento(
-            'div',
-            'main-smart-solution'
-        );
+        if (!Array.isArray(casos) || casos.length === 0) {
+            mostrarVacio(
+                listaCasos,
+                "No se encontraron reparaciones anteriores similares. Cuando existan diagnósticos y soluciones registrados, aparecerán aquí."
+            );
+            return;
+        }
 
-        solucion.append(
-            crearElemento(
-                'strong',
-                '',
-                'SOLUCIÓN SUGERIDA'
-            ),
-            crearElemento(
-                'p',
-                '',
-                causa.solucion ||
-                'Inspeccionar el sistema relacionado antes de decidir la reparación.'
-            )
-        );
+        casos.forEach(caso => {
+            const tarjeta = crearElemento(
+                "article",
+                "main-smart-case"
+            );
 
-        tarjeta.appendChild(solucion);
-        listaCausas.appendChild(tarjeta);
-    });
-}
+            const titulo = crearElemento(
+                "strong",
+                "",
+                `Orden #${caso.id} · ${caso.placa || "Sin placa"}`
+            );
 
-/* ===== MOSTRAR HISTORIAL DE CASOS SIMILARES ===== */
-function mostrarCasos(casos) {
-    listaCasos.replaceChildren();
+            const fecha = crearElemento(
+                "small",
+                "",
+                caso.fecha || "Fecha no registrada"
+            );
 
-    if (!Array.isArray(casos) || casos.length === 0) {
-        mostrarVacio(
-            listaCasos,
-            'No se encontraron reparaciones anteriores similares. Cuando existan diagnósticos y soluciones registrados, aparecerán aquí.'
-        );
-        return;
+            const vehiculo = [
+                caso.marcaModelo,
+                caso.anio ? `Año ${caso.anio}` : "",
+                caso.kilometraje != null
+                    ? Number(caso.kilometraje).toLocaleString("es-PE") + " km"
+                    : ""
+            ].filter(Boolean).join(" · ");
+
+            const sintoma = crearElemento(
+                "p",
+                "",
+                "Síntoma: " + (caso.sintoma || "No registrado")
+            );
+
+            const datosSolucion = [
+                caso.diagnostico
+                    ? "Diagnóstico: " + caso.diagnostico : "",
+                caso.resultadoDiagnostico
+                    ? "Resultado: " + caso.resultadoDiagnostico : "",
+                caso.reparacion
+                    ? "Reparación realizada: " + caso.reparacion : "",
+                caso.observaciones
+                    ? "Observaciones: " + caso.observaciones : ""
+            ].filter(Boolean);
+
+            const bloqueSolucion = crearElemento(
+                "div",
+                "main-smart-solution"
+            );
+
+            bloqueSolucion.append(
+                crearElemento(
+                    "strong",
+                    "",
+                    "DIAGNÓSTICO Y SOLUCIÓN REGISTRADOS"
+                ),
+                crearElemento(
+                    "p",
+                    "",
+                    datosSolucion.length
+                        ? datosSolucion.join("\n")
+                        : "No hay una reparación documentada para esta orden."
+                )
+            );
+
+            tarjeta.append(
+                titulo,
+                fecha,
+                crearElemento(
+                    "p",
+                    "",
+                    "Vehículo: " + (vehiculo || "No registrado")
+                ),
+                sintoma,
+                bloqueSolucion
+            );
+
+            listaCasos.appendChild(tarjeta);
+        });
     }
 
-    casos.forEach(caso => {
-        const tarjeta = crearElemento('article', 'main-smart-case');
+    /* ==========================================
+       MOSTRAR RESPUESTA DE GEMINI
+    ========================================== */
 
-        const titulo = crearElemento(
-            'strong',
-            '',
-            `Orden #${caso.id} · ${caso.placa || 'Sin placa'}`
-        );
+    function mostrarRespuestaIA(respuesta) {
+        listaCausas.replaceChildren();
 
-        const fecha = crearElemento(
-            'small',
-            '',
-            caso.fecha || 'Fecha no registrada'
-        );
+        const secciones = [
+            "Posibles fallas",
+            "Componentes que revisar",
+            "Pruebas recomendadas",
+            "Posibles soluciones"
+        ];
 
-        const vehiculo = [
-            caso.marcaModelo,
-            caso.anio ? `Año ${caso.anio}` : '',
-            caso.kilometraje != null
-                ? Number(caso.kilometraje).toLocaleString('es-PE') + ' km'
-                : ''
-        ].filter(Boolean).join(' · ');
+        const contenido = {};
+        secciones.forEach(titulo => {
+            contenido[titulo] = [];
+        });
 
-        const sintoma = crearElemento(
-            'p',
-            '',
-            'Síntoma: ' + (caso.sintoma || 'No registrado')
-        );
+        let seccionActual = null;
 
-        const datosSolucion = [
-            caso.diagnostico ? 'Diagnóstico: ' + caso.diagnostico : '',
-            caso.resultadoDiagnostico ? 'Resultado: ' + caso.resultadoDiagnostico : '',
-            caso.reparacion ? 'Reparación realizada: ' + caso.reparacion : '',
-            caso.observaciones ? 'Observaciones: ' + caso.observaciones : ''
-        ].filter(Boolean);
+        const lineas = String(respuesta || "")
+            .replace(/\r/g, "")
+            .split("\n");
 
-        const bloqueSolucion = crearElemento('div', 'main-smart-solution');
+        lineas.forEach(linea => {
+            const texto = linea.trim();
 
-        bloqueSolucion.append(
-            crearElemento('strong', '', 'DIAGNÓSTICO Y SOLUCIÓN REGISTRADOS'),
-            crearElemento(
-                'p',
-                '',
-                datosSolucion.length
-                    ? datosSolucion.join('\n')
-                    : 'No hay una reparación documentada para esta orden.'
-            )
-        );
+            if (!texto) return;
 
-        tarjeta.append(
-            titulo,
-            fecha,
-            crearElemento('p', '', 'Vehículo: ' + (vehiculo || 'No registrado')),
-            sintoma,
-            bloqueSolucion
-        );
-
-        listaCasos.appendChild(tarjeta);
-    });
-}
-
-function mostrarRespuestaIA(respuesta) {
-    listaCausas.replaceChildren();
-
-    const secciones = [
-        "Posibles fallas",
-        "Componentes que revisar",
-        "Pruebas recomendadas",
-        "Posibles soluciones"
-    ];
-
-    const contenido = {};
-    secciones.forEach(titulo => contenido[titulo] = []);
-
-    let seccionActual = null;
-
-    const lineas = String(respuesta || "")
-        .replace(/\r/g, "")
-        .split("\n");
-
-    lineas.forEach(linea => {
-        const texto = linea.trim();
-
-        if (!texto) return;
-
-        const tituloEncontrado = secciones.find(titulo => {
-            const limpio = texto
+            const tituloLimpio = texto
                 .replace(/^#+\s*/, "")
+                .replace(/^\d+[.)]\s*/, "")
                 .replace(/\*\*/g, "")
                 .replace(/:$/, "")
                 .trim()
                 .toLowerCase();
 
-            return limpio === titulo.toLowerCase();
+            const tituloEncontrado = secciones.find(titulo =>
+                tituloLimpio === titulo.toLowerCase()
+            );
+
+            if (tituloEncontrado) {
+                seccionActual = tituloEncontrado;
+                return;
+            }
+
+            if (seccionActual) {
+                const punto = texto
+                    .replace(/^[-*•]\s*/, "")
+                    .replace(/^\d+[.)]\s*/, "")
+                    .replace(/\*\*/g, "")
+                    .trim();
+
+                if (punto) {
+                    contenido[seccionActual].push(punto);
+                }
+            }
         });
 
-        if (tituloEncontrado) {
-            seccionActual = tituloEncontrado;
+        // Respuesta alternativa si Gemini no respeta los encabezados.
+        if (!secciones.some(titulo => contenido[titulo].length > 0)) {
+            const tarjeta = crearElemento(
+                "article",
+                "main-smart-cause"
+            );
+
+            tarjeta.append(
+                crearElemento(
+                    "strong",
+                    "",
+                    "RESPUESTA DEL ASISTENTE J&D"
+                ),
+                crearElemento(
+                    "p",
+                    "",
+                    respuesta || "No se recibió una respuesta."
+                )
+            );
+
+            listaCausas.appendChild(tarjeta);
             return;
         }
 
-        if (seccionActual) {
-            const punto = texto
-                .replace(/^[-*•]\s*/, "")
-                .replace(/^\d+[.)]\s*/, "")
-                .replace(/\*\*/g, "")
-                .trim();
+        secciones.forEach(titulo => {
+            const tarjeta = crearElemento(
+                "article",
+                "main-smart-cause"
+            );
 
-            if (punto) {
-                contenido[seccionActual].push(punto);
+            tarjeta.style.marginBottom = "12px";
+
+            tarjeta.appendChild(
+                crearElemento("strong", "", titulo.toUpperCase())
+            );
+
+            const lista = document.createElement("ul");
+            lista.style.paddingLeft = "20px";
+            lista.style.marginTop = "10px";
+
+            contenido[titulo].forEach(punto => {
+                const elemento = document.createElement("li");
+                elemento.textContent = punto;
+                elemento.style.marginBottom = "6px";
+                lista.appendChild(elemento);
+            });
+
+            if (contenido[titulo].length === 0) {
+                const elemento = document.createElement("li");
+                elemento.textContent = "No se proporcionó información.";
+                lista.appendChild(elemento);
             }
-        }
-    });
 
-    // Mostrar respuesta alternativa si Gemini no respeta la estructura.
-    if (!secciones.some(titulo => contenido[titulo].length > 0)) {
-        const tarjeta = crearElemento(
-            "article",
-            "main-smart-cause"
-        );
-
-        tarjeta.append(
-            crearElemento("strong", "", "RESPUESTA DEL ASISTENTE J&D"),
-            crearElemento("p", "", respuesta || "No se recibió una respuesta.")
-        );
-
-        listaCausas.appendChild(tarjeta);
-        return;
+            tarjeta.appendChild(lista);
+            listaCausas.appendChild(tarjeta);
+        });
     }
 
-    // Crear las cuatro secciones del diagnóstico.
-    secciones.forEach(titulo => {
-        const tarjeta = crearElemento(
-            "article",
-            "main-smart-cause"
-        );
+    /* ==========================================
+       EJECUTAR BÚSQUEDA
+    ========================================== */
 
-        tarjeta.style.marginBottom = "12px";
+    async function ejecutarBusqueda() {
+        const consulta = buscador.value.trim();
 
-        tarjeta.appendChild(
-            crearElemento("strong", "", titulo.toUpperCase())
-        );
+        const idConsulta = ++numeroConsulta;
 
-        const lista = document.createElement("ul");
+        panel.hidden = false;
 
-        lista.style.paddingLeft = "20px";
-        lista.style.marginTop = "10px";
-
-        contenido[titulo].forEach(punto => {
-            const elemento = document.createElement("li");
-            elemento.textContent = punto;
-            elemento.style.marginBottom = "6px";
-            lista.appendChild(elemento);
-        });
-
-        if (contenido[titulo].length === 0) {
-            const elemento = document.createElement("li");
-            elemento.textContent = "No se proporcionó información.";
-            lista.appendChild(elemento);
+        if (consulta.length < 3) {
+            estado.textContent = "Escribe al menos 3 caracteres para buscar.";
+            mostrarVacio(listaCausas, "Ingresa un síntoma, placa o vehículo.");
+            mostrarVacio(listaCasos, "Aquí aparecerán los casos anteriores.");
+            return;
         }
 
-        tarjeta.appendChild(lista);
-        listaCausas.appendChild(tarjeta);
+        botonBuscar.disabled = true;
+
+        estado.textContent = modo === "diagnostico"
+            ? "Consultando al asistente inteligente J&D..."
+            : "Buscando en el historial del taller...";
+
+        mostrarVacio(listaCausas, "Procesando consulta...");
+        mostrarVacio(listaCasos, "Buscando reparaciones anteriores...");
+
+        try {
+            /* MODO DIAGNÓSTICO */
+
+            if (modo === "diagnostico") {
+                const respuestaIA = await fetch("/api/asistente-ia", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    cache: "no-store",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        pregunta: consulta
+                    })
+                });
+
+                const datosIA = await respuestaIA.json();
+
+                if (!respuestaIA.ok || !datosIA.ok) {
+                    throw new Error(
+                        datosIA.mensaje ||
+                        datosIA.error ||
+                        datosIA.message ||
+                        "No se pudo obtener el diagnóstico."
+                    );
+                }
+
+                if (idConsulta !== numeroConsulta) return;
+
+                mostrarRespuestaIA(datosIA.respuesta);
+
+                estado.textContent =
+                    "Diagnóstico generado. Consultando casos anteriores...";
+
+                /* BUSCAR CASOS REALES DEL TALLER */
+
+                try {
+                    const respuestaHistorial = await fetch(
+                        `/api/busqueda-inteligente?q=${encodeURIComponent(consulta)}`,
+                        {
+                            credentials: "same-origin",
+                            cache: "no-store"
+                        }
+                    );
+
+                    const datosHistorial = await respuestaHistorial.json();
+
+                    if (!respuestaHistorial.ok || !datosHistorial.ok) {
+                        throw new Error(
+                            datosHistorial.mensaje ||
+                            datosHistorial.error ||
+                            "No se pudo consultar el historial."
+                        );
+                    }
+
+                    if (idConsulta !== numeroConsulta) return;
+
+                    mostrarCasos(datosHistorial.coincidencias || []);
+
+                    estado.textContent = "Análisis completado.";
+
+                } catch (errorHistorial) {
+                    console.error(
+                        "Error al consultar casos anteriores:",
+                        errorHistorial
+                    );
+
+                    if (idConsulta !== numeroConsulta) return;
+
+                    mostrarCasos([]);
+
+                    estado.textContent =
+                        "Diagnóstico generado, pero no se pudo cargar el historial.";
+                }
+            }
+
+            /* MODO HISTORIAL */
+
+            else {
+                const respuesta = await fetch(
+                    `/api/busqueda-inteligente?q=${encodeURIComponent(consulta)}`,
+                    {
+                        credentials: "same-origin",
+                        cache: "no-store"
+                    }
+                );
+
+                const datos = await respuesta.json();
+
+                if (!respuesta.ok || !datos.ok) {
+                    throw new Error(
+                        datos.mensaje ||
+                        datos.error ||
+                        datos.message ||
+                        "No se pudo consultar el historial."
+                    );
+                }
+
+                if (idConsulta !== numeroConsulta) return;
+
+                mostrarCausas(datos.causas || []);
+                mostrarCasos(datos.coincidencias || []);
+
+                estado.textContent = "Consulta del historial completada.";
+            }
+
+        } catch (error) {
+            console.error("Error en la búsqueda inteligente:", error);
+
+            if (idConsulta === numeroConsulta) {
+                estado.textContent =
+                    error.message || "Ocurrió un error al buscar.";
+
+                mostrarVacio(
+                    listaCausas,
+                    "No se pudo completar la búsqueda."
+                );
+
+                mostrarVacio(
+                    listaCasos,
+                    "No se pudieron consultar los casos anteriores."
+                );
+            }
+
+        } finally {
+            if (idConsulta === numeroConsulta) {
+                botonBuscar.disabled = false;
+            }
+        }
+    }
+
+    /* ==========================================
+       BOTONES DIAGNÓSTICO E HISTORIAL
+    ========================================== */
+
+    botonesModo.forEach(boton => {
+        boton.addEventListener("click", () => {
+            const nuevoModo = boton.dataset.searchMode;
+
+            if (
+                nuevoModo !== "diagnostico" &&
+                nuevoModo !== "historial"
+            ) {
+                return;
+            }
+
+            modo = nuevoModo;
+
+            botonesModo.forEach(otroBoton => {
+                const activo =
+                    otroBoton.dataset.searchMode === modo;
+
+                otroBoton.classList.toggle("active", activo);
+
+                otroBoton.setAttribute(
+                    "aria-pressed",
+                    String(activo)
+                );
+            });
+
+            if (buscador.value.trim().length >= 3) {
+                ejecutarBusqueda();
+            } else {
+                numeroConsulta++;
+                botonBuscar.disabled = false;
+                panel.hidden = true;
+            }
+        });
     });
-}
 
+    /* ==========================================
+       EVENTO DEL BOTÓN BUSCAR
+    ========================================== */
 
-botonBuscar.addEventListener("click", ejecutarBusqueda);
+    botonBuscar.addEventListener("click", ejecutarBusqueda);
+
+    /* ==========================================
+       BUSCAR AL PRESIONAR ENTER
+    ========================================== */
+
+    buscador.addEventListener("keydown", evento => {
+        if (evento.key === "Enter") {
+            evento.preventDefault();
+            ejecutarBusqueda();
+        }
+    });
+
 })();
 </script>
+
 
 </body>
 </html>

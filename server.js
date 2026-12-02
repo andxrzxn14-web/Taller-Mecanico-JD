@@ -10,7 +10,6 @@ const { GoogleGenAI } = require("@google/genai");
 
 const app = express();
 
-/* ===================== CONFIGURACIÃ“N GENERAL ===================== */
 
 if (!process.env.DATABASE_URL) {
     throw new Error("Falta configurar DATABASE_URL en el archivo .env");
@@ -414,25 +413,49 @@ app.post("/api/logout", requiereSesion, (req, res) => {
 
 /* ===================== ASISTENTE INTELIGENTE GEMINI ===================== */
 
+
 app.post("/api/asistente-ia", requiereSesion, wrap(async (req, res) => {
     const pregunta = String(req.body?.pregunta || "").trim();
 
     if (!pregunta) throw httpError(400, "Escribe una pregunta.");
-    if (pregunta.length > 2000) throw httpError(400, "La pregunta es demasiado larga.");
+    if (pregunta.length > 2000) {
+        throw httpError(400, "La pregunta es demasiado larga.");
+    }
+
     if (!gemini) {
-        throw httpError(503, "Gemini no estÃ¡ configurado. Revisa GEMINI_API_KEY.");
+        throw httpError(503, "Gemini no está configurado. Revisa GEMINI_API_KEY.");
     }
 
     const instrucciones = `
-Eres el asistente inteligente del Taller MecÃ¡nico J&D.
-Responde de manera clara, profesional y sencilla, siempre en espaÃ±ol.
-Puedes orientar sobre motores, frenos, transmisiÃ³n, suspensiÃ³n, electricidad,
-mantenimiento preventivo y reparaciones automotrices.
-Cuando se describa una falla, explica posibles causas, componentes que revisar
-y soluciones breves. No presentes posibilidades como diagnÃ³sticos confirmados.
-Si existe riesgo para la seguridad, indÃ­calo claramente.
-No inventes datos de clientes, Ã³rdenes ni reparaciones del taller: no tienes
-acceso directo a la base de datos.
+Eres el asistente de diagnóstico mecánico del Taller Mecánico J&D.
+
+Responde SIEMPRE en español y de forma MUY BREVE.
+
+Cuando el usuario describa una falla mecánica, utiliza
+EXACTAMENTE esta estructura:
+
+**Posibles fallas**
+- Máximo 3 causas probables.
+
+**Componentes que revisar**
+- Máximo 3 componentes.
+
+**Pruebas recomendadas**
+- Máximo 3 pruebas concretas.
+
+**Posibles soluciones**
+- Máximo 3 soluciones.
+
+REGLAS IMPORTANTES:
+- Cada punto debe ser corto y directo.
+- No escribas introducciones ni saludos.
+- No repitas la pregunta del usuario.
+- No agregues conclusiones largas.
+- No inventes datos ni historiales de vehículos.
+- No afirmes que una falla está confirmada sin pruebas.
+- Si falta información, indica brevemente qué se debe comprobar.
+- Si existe riesgo de seguridad, adviértelo brevemente.
+- No superes aproximadamente 150 palabras.
 `;
 
     try {
@@ -441,142 +464,37 @@ acceso directo a la base de datos.
             contents: pregunta,
             config: {
                 systemInstruction: instrucciones,
-                maxOutputTokens: 1000
+                maxOutputTokens: 400
             }
         });
 
         const respuesta = resultado.text?.trim();
+
         if (!respuesta) {
-            throw httpError(502, "Gemini no generÃ³ ninguna respuesta.");
+            throw httpError(502, "Gemini no generó ninguna respuesta.");
         }
 
         return res.json({ ok: true, respuesta });
+
     } catch (error) {
         console.error("ERROR GEMINI:", error.message);
 
-        if (error.status === 400 || error.status === 429 || error.status === 503) {
+        if ([400, 429, 503].includes(error.status)) {
             return res.status(error.status).json({
                 ok: false,
                 mensaje: error.status === 429
-                    ? "Se alcanzÃ³ el lÃ­mite de consultas de Gemini. IntÃ©ntalo mÃ¡s tarde."
+                    ? "Se alcanzó el límite de consultas de Gemini. Inténtalo más tarde."
                     : "No se pudo generar una respuesta con Gemini. Revisa la clave API y el modelo."
             });
         }
 
         return res.status(502).json({
             ok: false,
-            mensaje: "No se pudo conectar con Gemini. Revisa la clave API, el modelo y tu conexiÃ³n a internet."
+            mensaje: "No se pudo conectar con Gemini. Revisa la clave API, el modelo y tu conexión a internet."
         });
     }
 }));
 
-/* ===================== ACCESO TEMPORAL A REPORTES ===================== */
-
-const intentosPinReportes = new Map();
-
-app.post("/api/reportes/abrir", requiereAdmin, (req, res) => {
-    const ahora = Date.now();
-    const pinCorrecto = String(process.env.REPORTES_PIN || "").trim();
-    const pinIngresado = String(req.body?.pin || "").trim();
-
-    if (!/^\d{6}$/.test(pinCorrecto)) {
-        return res.status(500).json({
-            ok: false,
-            mensaje: "El PIN de reportes no estÃ¡ configurado correctamente."
-        });
-    }
-
-    const claveIP = req.ip || req.socket.remoteAddress || "desconocido";
-    const control = intentosPinReportes.get(claveIP) || {
-        intentos: 0,
-        bloqueadoHasta: 0
-    };
-
-    if (control.bloqueadoHasta > ahora) {
-        const segundos = Math.ceil((control.bloqueadoHasta - ahora) / 1000);
-        return res.status(429).json({
-            ok: false,
-            mensaje: `Acceso temporalmente bloqueado. Intenta nuevamente en ${segundos} segundos.`
-        });
-    }
-
-    let pinValido = false;
-    if (/^\d{6}$/.test(pinIngresado)) {
-        pinValido = crypto.timingSafeEqual(
-            Buffer.from(pinIngresado, "utf8"),
-            Buffer.from(pinCorrecto, "utf8")
-        );
-    }
-
-    if (!pinValido) {
-        control.intentos += 1;
-
-        if (control.intentos >= 3) {
-            control.intentos = 0;
-            control.bloqueadoHasta = ahora + 5 * 60 * 1000;
-            intentosPinReportes.set(claveIP, control);
-
-            return res.status(429).json({
-                ok: false,
-                mensaje: "Has alcanzado 3 intentos fallidos. Acceso bloqueado durante 5 minutos."
-            });
-        }
-
-        intentosPinReportes.set(claveIP, control);
-        return res.status(401).json({
-            ok: false,
-            mensaje: `PIN incorrecto. Intento ${control.intentos} de 3.`
-        });
-    }
-
-    intentosPinReportes.delete(claveIP);
-
-    const hastaActual = Number(req.session.reportesHasta || 0);
-    if (hastaActual <= ahora) {
-        req.session.reportesHasta = ahora + 120000;
-    }
-
-    req.session.save(error => {
-        if (error) {
-            console.error("Error guardando acceso a reportes:", error);
-            return res.status(500).json({
-                ok: false,
-                mensaje: "No se pudo guardar la autorizaciÃ³n."
-            });
-        }
-
-        res.set("Cache-Control", "no-store");
-        return res.json({
-            ok: true,
-            destino: "/Reportes.html",
-            hasta: req.session.reportesHasta
-        });
-    });
-});
-
-app.get("/api/reportes/estado", requiereReportes, (req, res) => {
-    res.set("Cache-Control", "no-store");
-    return res.json({ ok: true, hasta: req.session.reportesHasta });
-});
-
-app.post("/api/reportes/cerrar", requiereAdmin, (req, res) => {
-    req.session.reportesHasta = null;
-
-    req.session.save(error => {
-        if (error) {
-            return res.status(500).json({
-                ok: false,
-                mensaje: "No se pudo cerrar el acceso a reportes."
-            });
-        }
-        return res.json({ ok: true });
-    });
-});
-
-app.get("/reportes/abrir", requiereReportes, (req, res) => {
-    res.set("Cache-Control", "no-store");
-    return res.redirect("/Reportes.html");
-});
 
 /* ===================== REPORTES: Ã“RDENES ===================== */
 

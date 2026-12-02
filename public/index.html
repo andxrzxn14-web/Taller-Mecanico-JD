@@ -678,203 +678,112 @@ function mostrarCasos(casos) {
         listaCasos.appendChild(tarjeta);
     });
 }
+
 function mostrarRespuestaIA(respuesta) {
     listaCausas.replaceChildren();
 
-    const tarjeta = crearElemento(
-        "article",
-        "main-smart-cause"
-    );
+    const secciones = [
+        "Posibles fallas",
+        "Componentes que revisar",
+        "Pruebas recomendadas",
+        "Posibles soluciones"
+    ];
 
-    const titulo = crearElemento(
-        "strong",
-        "",
-        "RESPUESTA DEL ASISTENTE J&D"
-    );
+    const contenido = {};
+    secciones.forEach(titulo => contenido[titulo] = []);
 
-    const texto = crearElemento(
-        "p",
-        "",
-        respuesta || "No se recibió una respuesta."
-    );
+    let seccionActual = null;
 
-    texto.style.whiteSpace = "pre-line";
+    const lineas = String(respuesta || "")
+        .replace(/\r/g, "")
+        .split("\n");
 
-    tarjeta.append(titulo, texto);
-    listaCausas.appendChild(tarjeta);
-}
-    function seleccionarModo(nuevoModo) {
-        modo = nuevoModo;
+    lineas.forEach(linea => {
+        const texto = linea.trim();
 
-        botonesModo.forEach(boton => {
-            const activo = boton.dataset.searchMode === modo;
+        if (!texto) return;
 
-            boton.classList.toggle('active', activo);
-            boton.setAttribute('aria-pressed', String(activo));
+        const tituloEncontrado = secciones.find(titulo => {
+            const limpio = texto
+                .replace(/^#+\s*/, "")
+                .replace(/\*\*/g, "")
+                .replace(/:$/, "")
+                .trim()
+                .toLowerCase();
+
+            return limpio === titulo.toLowerCase();
         });
 
-        bloqueCausas.hidden = modo === 'historial';
-
-        const consulta = buscador.value.trim();
-
-        if (consulta.length >= 3) {
-            ejecutarBusqueda();
-        }
-    }
-
-    botonesModo.forEach(boton => {
-        boton.addEventListener('click', () => {
-            seleccionarModo(boton.dataset.searchMode);
-        });
-    });
-
-async function ejecutarBusqueda() {
-    const consulta = buscador.value.trim();
-    const actual = ++numeroConsulta;
-
-    if (consulta.length < 3) {
-        panel.hidden = true;
-        return;
-    }
-
-    panel.hidden = false;
-    bloqueCausas.hidden = modo === "historial";
-
-    estado.textContent = "Consultando al asistente...";
-
-    mostrarVacio(listaCausas, "");
-    mostrarVacio(listaCasos, "");
-
-    try {
-        // Si se seleccionó Historial, buscar solamente órdenes anteriores.
-        if (modo === "historial") {
-            const respuestaHistorial = await fetch(
-                "/api/busqueda-inteligente?q=" +
-                encodeURIComponent(consulta),
-                {
-                    credentials: "same-origin",
-                    cache: "no-store"
-                }
-            );
-
-            const datosHistorial = await respuestaHistorial
-                .json()
-                .catch(() => ({}));
-
-            if (actual !== numeroConsulta) return;
-
-            if (!respuestaHistorial.ok) {
-                throw new Error(
-                    datosHistorial.mensaje ||
-                    "No se pudo consultar el historial."
-                );
-            }
-
-            mostrarCasos(datosHistorial.coincidencias || []);
-
-            estado.textContent =
-                "Historial consultado. " +
-                (datosHistorial.coincidencias || []).length +
-                " caso(s) encontrado(s).";
-
+        if (tituloEncontrado) {
+            seccionActual = tituloEncontrado;
             return;
         }
 
-        // En modo Diagnóstico, enviar la pregunta a la IA.
-        const respuestaIA = await fetch("/api/asistente-ia", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            credentials: "same-origin",
-            cache: "no-store",
-            body: JSON.stringify({
-                pregunta: consulta
-            })
+        if (seccionActual) {
+            const punto = texto
+                .replace(/^[-*•]\s*/, "")
+                .replace(/^\d+[.)]\s*/, "")
+                .replace(/\*\*/g, "")
+                .trim();
+
+            if (punto) {
+                contenido[seccionActual].push(punto);
+            }
+        }
+    });
+
+    // Mostrar respuesta alternativa si Gemini no respeta la estructura.
+    if (!secciones.some(titulo => contenido[titulo].length > 0)) {
+        const tarjeta = crearElemento(
+            "article",
+            "main-smart-cause"
+        );
+
+        tarjeta.append(
+            crearElemento("strong", "", "RESPUESTA DEL ASISTENTE J&D"),
+            crearElemento("p", "", respuesta || "No se recibió una respuesta.")
+        );
+
+        listaCausas.appendChild(tarjeta);
+        return;
+    }
+
+    // Crear las cuatro secciones del diagnóstico.
+    secciones.forEach(titulo => {
+        const tarjeta = crearElemento(
+            "article",
+            "main-smart-cause"
+        );
+
+        tarjeta.style.marginBottom = "12px";
+
+        tarjeta.appendChild(
+            crearElemento("strong", "", titulo.toUpperCase())
+        );
+
+        const lista = document.createElement("ul");
+
+        lista.style.paddingLeft = "20px";
+        lista.style.marginTop = "10px";
+
+        contenido[titulo].forEach(punto => {
+            const elemento = document.createElement("li");
+            elemento.textContent = punto;
+            elemento.style.marginBottom = "6px";
+            lista.appendChild(elemento);
         });
 
-        const datosIA = await respuestaIA
-            .json()
-            .catch(() => ({}));
-
-        if (actual !== numeroConsulta) return;
-
-        if (!respuestaIA.ok) {
-            if (respuestaIA.status === 401) {
-                throw new Error(
-                    "Tu sesión ha caducado. Inicia sesión nuevamente."
-                );
-            }
-
-            throw new Error(
-                datosIA.mensaje ||
-                "No se pudo obtener una respuesta de la IA."
-            );
+        if (contenido[titulo].length === 0) {
+            const elemento = document.createElement("li");
+            elemento.textContent = "No se proporcionó información.";
+            lista.appendChild(elemento);
         }
 
-        mostrarRespuestaIA(datosIA.respuesta);
-
-        estado.textContent =
-            "Respuesta generada. Consultando antecedentes del taller...";
-
-        // Consultar los casos anteriores por separado.
-        // Si falla el historial, se conserva la respuesta de la IA.
-        try {
-            const respuestaHistorial = await fetch(
-                "/api/busqueda-inteligente?q=" +
-                encodeURIComponent(consulta),
-                {
-                    credentials: "same-origin",
-                    cache: "no-store"
-                }
-            );
-
-            const datosHistorial = await respuestaHistorial
-                .json()
-                .catch(() => ({}));
-
-            if (actual !== numeroConsulta) return;
-
-            if (respuestaHistorial.ok) {
-                mostrarCasos(datosHistorial.coincidencias || []);
-            } else {
-                mostrarVacio(
-                    listaCasos,
-                    "La respuesta está disponible, pero no se pudo consultar el historial."
-                );
-            }
-        } catch (errorHistorial) {
-            mostrarVacio(
-                listaCasos,
-                "La respuesta está disponible, pero el historial no está accesible."
-            );
-        }
-
-        estado.textContent = "Respuesta generada correctamente.";
-
-    } catch (error) {
-        if (actual !== numeroConsulta) return;
-
-        estado.textContent = error.message;
-
-        mostrarVacio(
-            listaCausas,
-            "No se pudo generar una respuesta: " + error.message
-        );
-
-        mostrarVacio(
-            listaCasos,
-            "No se consultó el historial."
-        );
-    }
+        tarjeta.appendChild(lista);
+        listaCausas.appendChild(tarjeta);
+    });
 }
 
-  buscador.addEventListener("keydown", evento => {
-    if (evento.key === "Enter") {
-        evento.preventDefault();
-        ejecutarBusqueda();
-    }
-});
 
 botonBuscar.addEventListener("click", ejecutarBusqueda);
 })();

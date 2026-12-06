@@ -42,8 +42,12 @@ const gemini = process.env.GEMINI_API_KEY
 console.log("Estado de Gemini:", gemini ? "CONFIGURADO" : "NO CONFIGURADO");
 
 app.set("trust proxy", 1);
-app.use(express.json({ limit: "1mb" }));
-app.use(express.urlencoded({ extended: true, limit: "1mb" }));
+app.use(express.json({
+    limit: "1mb",
+    verify: (req, res, buffer) => {
+        req.rawBody = Buffer.from(buffer);
+    }
+}));app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
 app.use(session({
     name: "jd.sid",
@@ -410,7 +414,309 @@ app.post("/api/logout", requiereSesion, (req, res) => {
         return res.json({ ok: true });
     });
 });
+/* =====================================================
+   WHATSAPP CLOUD API - WEBHOOK Y CHATBOT J&D
+===================================================== */
 
+const mensajesWhatsAppProcesados = new Set();
+
+function compararSecretos(a, b) {
+    const primero = Buffer.from(String(a || ""), "utf8");
+    const segundo = Buffer.from(String(b || ""), "utf8");
+
+    return primero.length === segundo.length &&
+        crypto.timingSafeEqual(primero, segundo);
+}
+
+
+// 1. VERIFICACIÓN DEL WEBHOOK POR META
+
+app.get("/webhooks/whatsapp", (req, res) => {
+
+    const modo = req.query["hub.mode"];
+    const token = req.query["hub.verify_token"];
+    const challenge = req.query["hub.challenge"];
+
+    const tokenConfigurado =
+        process.env.WHATSAPP_VERIFY_TOKEN;
+
+    if (
+        modo === "subscribe" &&
+        tokenConfigurado &&
+        compararSecretos(token, tokenConfigurado) &&
+        challenge
+    ) {
+        console.log("Webhook de WhatsApp verificado.");
+
+        return res.status(200)
+            .type("text/plain")
+            .send(String(challenge));
+    }
+
+    return res.sendStatus(403);
+});
+
+
+// 2. ENVIAR MENSAJES MEDIANTE WHATSAPP CLOUD API
+
+async function enviarMensajeWhatsApp(numero, mensaje) {
+
+    const token = process.env.WHATSAPP_ACCESS_TOKEN;
+    const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+    const version = process.env.WHATSAPP_API_VERSION || "v27.0";
+
+    if (!token || !phoneId) {
+        throw new Error(
+            "Faltan las credenciales de WhatsApp en Render."
+        );
+    }
+
+    const respuesta = await fetch(
+        `https://graph.facebook.com/${version}/${phoneId}/messages`,
+        {
+            method: "POST",
+            headers: {
+                "Authorization": `Bearer ${token}`,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                messaging_product: "whatsapp",
+                recipient_type: "individual",
+                to: numero,
+                type: "text",
+                text: {
+                    preview_url: false,
+                    body: mensaje
+                }
+            })
+        }
+    );
+
+    const datos = await respuesta.json().catch(() => ({}));
+
+    if (!respuesta.ok) {
+        console.error(
+            "Error enviando WhatsApp:",
+            JSON.stringify(datos)
+        );
+
+        throw new Error(
+            datos.error?.message ||
+            "No se pudo enviar el mensaje de WhatsApp."
+        );
+    }
+
+    console.log("Mensaje de WhatsApp enviado correctamente.");
+
+    return datos;
+}
+
+
+// 3. RESPUESTAS AUTOMÁTICAS DEL CHATBOT
+
+function generarRespuestaChatbot(texto) {
+
+    const mensaje = String(texto || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim();
+
+    // Solicitud de cita
+    if (/^(1|si|agendar|cita|quiero agendar)/.test(mensaje)) {
+
+        return `¡Perfecto! 🚗
+
+Hemos recibido tu solicitud de cita en Taller Mecánico J&D.
+
+Por favor, indícanos:
+
+1. ¿Qué día prefieres?
+2. ¿En qué horario deseas ser atendido?
+3. ¿Qué mantenimiento necesita tu vehículo?
+
+Nuestro personal deberá confirmar la disponibilidad.
+
+Tu cita todavía no está confirmada.`;
+    }
+
+    // Información de servicios
+    if (/^(2|informacion|servicio|precio|costo|consulta)/.test(mensaje)) {
+
+        return `¡Con gusto te ayudamos! 🔧
+
+En Taller Mecánico J&D ofrecemos servicios de mantenimiento y reparación automotriz.
+
+Cuéntanos qué servicio necesita tu vehículo o qué problema presenta.
+
+El personal del taller podrá confirmar el presupuesto correspondiente.`;
+    }
+
+    // Atención del personal
+    if (/^(3|asesor|persona|humano|personal|administrador)/.test(mensaje)) {
+
+        return `¡Entendido! 👨‍🔧
+
+Para ayudarte mejor, escribe brevemente tu consulta.
+
+La comunicación podrá ser atendida por el personal de Taller Mecánico J&D.`;
+    }
+
+    // Saludo o menú inicial
+    if (/^(hola|buenas|buenos dias|buenas tardes|buenas noches|menu|inicio|ayuda)/.test(mensaje)) {
+
+        return `¡Hola! 👋 Bienvenido a Taller Mecánico J&D.
+
+Soy el asistente virtual del taller. 🚗
+
+¿En qué podemos ayudarte?
+
+1️⃣ Solicitar una cita de mantenimiento.
+
+2️⃣ Consultar información de servicios.
+
+3️⃣ Solicitar atención del personal.
+
+Responde con el número de la opción que necesitas.`;
+    }
+
+    return `Gracias por comunicarte con Taller Mecánico J&D. 🚗
+
+No logré identificar tu solicitud.
+
+Puedes responder:
+
+1️⃣ Para solicitar una cita.
+2️⃣ Para consultar nuestros servicios.
+3️⃣ Para solicitar atención del personal.`;
+}
+
+
+// 4. PROCESAR LOS MENSAJES QUE LLEGAN DE META
+
+async function procesarMensajesWhatsApp(datos) {
+
+    for (const entrada of (datos.entry || [])) {
+
+        for (const cambio of (entrada.changes || [])) {
+
+            if (cambio.field !== "messages") {
+                continue;
+            }
+
+            const contenido = cambio.value || {};
+
+            // Ignorar eventos que no correspondan a nuestro número.
+            if (
+                String(contenido.metadata?.phone_number_id || "") !==
+                String(process.env.WHATSAPP_PHONE_NUMBER_ID || "")
+            ) {
+                continue;
+            }
+
+            const mensajes = contenido.messages || [];
+
+            for (const mensaje of mensajes) {
+
+                const numero = mensaje.from;
+                const idMensaje = mensaje.id;
+
+                if (!numero || !idMensaje) {
+                    continue;
+                }
+
+                // Evitar responder varias veces al mismo mensaje.
+                if (mensajesWhatsAppProcesados.has(idMensaje)) {
+                    continue;
+                }
+
+                const texto =
+                    mensaje.text?.body ||
+                    mensaje.button?.text ||
+                    mensaje.interactive?.button_reply?.title ||
+                    mensaje.interactive?.list_reply?.title ||
+                    "";
+
+                if (!texto) {
+                    continue;
+                }
+
+                const respuesta =
+                    generarRespuestaChatbot(texto);
+
+                await enviarMensajeWhatsApp(
+                    numero,
+                    respuesta
+                );
+
+                mensajesWhatsAppProcesados.add(idMensaje);
+
+                if (mensajesWhatsAppProcesados.size > 2000) {
+                    const primero =
+                        mensajesWhatsAppProcesados.values().next().value;
+
+                    mensajesWhatsAppProcesados.delete(primero);
+                }
+            }
+        }
+    }
+}
+
+
+// 5. RECIBIR NOTIFICACIONES DE META
+
+app.post("/webhooks/whatsapp", (req, res) => {
+
+    const appSecret = process.env.META_APP_SECRET;
+
+    const firma = req.get("x-hub-signature-256") || "";
+
+    if (!appSecret || !req.rawBody) {
+        return res.sendStatus(401);
+    }
+
+    const firmaRecibida = firma.startsWith("sha256=")
+        ? firma.substring(7)
+        : "";
+
+    if (!/^[a-f0-9]{64}$/i.test(firmaRecibida)) {
+        return res.sendStatus(401);
+    }
+
+    const firmaEsperada = crypto
+        .createHmac("sha256", appSecret)
+        .update(req.rawBody)
+        .digest();
+
+    const firmaBuffer = Buffer.from(firmaRecibida, "hex");
+
+    if (
+        firmaEsperada.length !== firmaBuffer.length ||
+        !crypto.timingSafeEqual(firmaEsperada, firmaBuffer)
+    ) {
+        console.error("Firma de webhook no válida.");
+        return res.sendStatus(401);
+    }
+
+    const datos = req.body || {};
+
+    // Meta debe recibir una confirmación rápida.
+    res.sendStatus(200);
+
+    // Procesamos los mensajes después de confirmar la recepción.
+    setImmediate(() => {
+
+        procesarMensajesWhatsApp(datos)
+            .catch(error => {
+                console.error(
+                    "Error procesando chatbot WhatsApp:",
+                    error.message
+                );
+            });
+
+    });
+
+});
 /* ===================== ASISTENTE INTELIGENTE GEMINI ===================== */
 
 

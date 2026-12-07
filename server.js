@@ -57,78 +57,209 @@ const ultimaVerificacionBaseDatos = new promClient.Gauge({
 
 /* ===================== ALERTAS DE OPERACIONES DEL TALLER ===================== */
 
+async function obtenerAccessTokenGmail() {
+    const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+    const refreshToken = process.env.GOOGLE_OAUTH_REFRESH_TOKEN;
+
+    if (!clientId || !clientSecret || !refreshToken) {
+        throw new Error("Faltan las credenciales OAuth de Gmail.");
+    }
+
+    const parametros = new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: refreshToken,
+        grant_type: "refresh_token"
+    });
+
+    const respuesta = await fetch(
+        "https://oauth2.googleapis.com/token",
+        {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded"
+            },
+            body: parametros.toString(),
+            signal: AbortSignal.timeout(15000)
+        }
+    );
+
+    const datos = await respuesta.json().catch(() => ({}));
+
+    if (!respuesta.ok || !datos.access_token) {
+        throw new Error(
+            `Error OAuth de Gmail: ${datos.error || respuesta.status}`
+        );
+    }
+
+    return datos.access_token;
+}
+
+
 async function enviarAlertaEvento({
     alertname,
     eventId,
     summary,
     description
 }) {
-    const urlAlertmanager = (
-        process.env.ALERTMANAGER_URL || "http://127.0.0.1:9093"
-    ).replace(/\/+$/, "");
-
-    const ahora = new Date();
-
-    const alerta = [{
-        labels: {
-            alertname: String(alertname),
-            job: "taller-mecanico-jd",
-            event_id: String(eventId),
-            severity: "info"
-        },
-        annotations: {
-            summary: String(summary).slice(0, 250),
-            description: String(description).slice(0, 2000)
-        },
-        startsAt: ahora.toISOString(),
-        endsAt: new Date(ahora.getTime() + 10 * 60 * 1000).toISOString(),
-        generatorURL: "http://localhost:9090/alerts"
-    }];
-
     try {
-        const respuesta = await fetch(
-            `${urlAlertmanager}/api/v2/alerts`,
+        const remitente = String(process.env.GMAIL_FROM || "").trim();
+        const destinatario = String(process.env.GMAIL_TO || "").trim();
+
+        const emailValido = /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/;
+
+        if (!emailValido.test(remitente) ||
+            !emailValido.test(destinatario)) {
+            throw new Error("Las direcciones GMAIL_FROM o GMAIL_TO no son validas.");
+        }
+
+        // Obtener acceso temporal a Gmail.
+        const accessToken = await obtenerAccessTokenGmail();
+
+        // Construir el contenido del correo.
+        const asuntoTexto = (
+            `[Taller J&D] ${String(summary || alertname).replace(/[\r\n]+/g, " ")}`
+        ).slice(0, 180);
+
+        const asuntoCodificado =
+            `=?UTF-8?B?${Buffer.from(asuntoTexto, "utf8").toString("base64")}?=`;
+
+        const cuerpo = [
+            "TALLER MECANICO J&D",
+            "================================",
+            "",
+            `Evento: ${String(alertname || "Evento del taller")}`,
+            `Identificador: ${String(eventId || "No especificado")}`,
+            "",
+            "DETALLES",
+            "--------------------------------",
+            String(description || "Sin detalles adicionales.").slice(0, 5000),
+            "",
+            "Fecha: " + new Date().toLocaleString("es-PE", {
+                timeZone: "America/Lima"
+            })
+        ].join("\r\n");
+
+        const cuerpoCodificado = Buffer
+            .from(cuerpo, "utf8")
+            .toString("base64")
+            .replace(/.{1,76}/g, "$&\r\n");
+
+        // Crear mensaje MIME y codificarlo en Base64URL.
+        const mensajeMime = [
+            `From: ${remitente}`,
+            `To: ${destinatario}`,
+            `Subject: ${asuntoCodificado}`,
+            `Date: ${new Date().toUTCString()}`,
+            "MIME-Version: 1.0",
+            'Content-Type: text/plain; charset="UTF-8"',
+            "Content-Transfer-Encoding: base64",
+            "",
+            cuerpoCodificado
+        ].join("\r\n");
+
+        const raw = Buffer
+            .from(mensajeMime, "utf8")
+            .toString("base64url");
+
+        // Enviar el correo mediante Gmail API.
+        const respuestaGmail = await fetch(
+            "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
             {
                 method: "POST",
                 headers: {
+                    "Authorization": `Bearer ${accessToken}`,
                     "Content-Type": "application/json"
                 },
-                body: JSON.stringify(alerta),
-                signal: AbortSignal.timeout(5000)
+                body: JSON.stringify({ raw }),
+                signal: AbortSignal.timeout(20000)
             }
         );
 
-        if (!respuesta.ok) {
-            const detalle = await respuesta.text();
+        const resultadoGmail = await respuestaGmail
+            .json()
+            .catch(() => ({}));
 
-            console.error(
-                "No se pudo enviar la alerta a Alertmanager:",
-                respuesta.status,
-                detalle
-            );
+        if (!respuestaGmail.ok) {
+            const detalle = resultadoGmail.error?.message ||
+                resultadoGmail.error ||
+                respuestaGmail.status;
 
-            return false;
+            throw new Error(`Gmail API: ${detalle}`);
         }
 
         console.log(
-            "[PROMETHEUS] Evento enviado:",
+            "[GMAIL] Correo enviado correctamente:",
             alertname,
-            eventId
+            "ID:",
+            resultadoGmail.id
         );
-
-        return true;
 
     } catch (error) {
         console.error(
-            "Error comunicando el evento a Alertmanager:",
+            "[GMAIL] No se pudo enviar la notificacion:",
             error.message
         );
 
         return false;
     }
+
+    // Enviar tambien a Alertmanager cuando se configure una URL.
+    const urlAlertmanager = process.env.ALERTMANAGER_URL;
+
+    if (urlAlertmanager) {
+        const ahora = new Date();
+
+        const alerta = [{
+            labels: {
+                alertname: String(alertname),
+                job: "taller-mecanico-jd",
+                event_id: String(eventId),
+                severity: "info"
+            },
+            annotations: {
+                summary: String(summary).slice(0, 250),
+                description: String(description).slice(0, 2000)
+            },
+            startsAt: ahora.toISOString(),
+            endsAt: new Date(
+                ahora.getTime() + 10 * 60 * 1000
+            ).toISOString()
+        }];
+
+        try {
+            const respuesta = await fetch(
+                `${urlAlertmanager.replace(/\/+$/, "")}/api/v2/alerts`,
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify(alerta),
+                    signal: AbortSignal.timeout(5000)
+                }
+            );
+
+            if (!respuesta.ok) {
+                console.error(
+                    "[ALERTMANAGER] Error HTTP:",
+                    respuesta.status
+                );
+            }
+        } catch (error) {
+            console.error(
+                "[ALERTMANAGER] No disponible:",
+                error.message
+            );
+        }
+    }
+
+    return true;
 }
 
-// Comprueba la conexión cada vez que Prometheus consulta /metrics.
+
+// Comprueba la conexion cada vez que Prometheus consulta /metrics.
 const conexionBaseDatos = new promClient.Gauge({
     name: "jd_database_up",
     help: "Estado de conexión con Neon: 1 conectado, 0 desconectado.",

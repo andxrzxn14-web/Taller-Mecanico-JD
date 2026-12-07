@@ -1,0 +1,53 @@
+
+services:
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: jd-prometheus
+    restart: unless-stopped
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    ports:
+      - "127.0.0.1:9090:9090"
+
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./monitoring/secrets/prometheus_metrics_token.txt:/etc/prometheus/secrets/prometheus_metrics_token.txt:ro
+      - prometheus_data:/prometheus
+
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+
+    depends_on:
+      - alertmanager
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    container_name: jd-alertmanager
+    restart: unless-stopped
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    ports:
+      - "127.0.0.1:9093:9093"
+
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./monitoring/secrets/alertmanager_webhook_token.txt:/etc/alertmanager/secrets/alertmanager_webhook_token.txt:ro
+      - ./monitoring/secrets/gmail_app_password.txt:/etc/alertmanager/secrets/gmail_app_password.txt:ro
+      - alertmanager_data:/alertmanager
+
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+      - "--web.external-url=http://localhost:9093"
+
+volumes:
+  prometheus_data:
+  alertmanager_data:

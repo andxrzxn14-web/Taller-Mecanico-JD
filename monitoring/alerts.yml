@@ -1,0 +1,65 @@
+
+groups:
+  - name: alertas-taller-jd
+    rules:
+
+      # Alerta 1: el servidor deja de responder
+      - alert: TallerJDServidorCaido
+        expr: up{job="taller-mecanico-jd"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Servidor Taller J&D no disponible"
+          description: "Prometheus no puede conectarse con el servidor de Taller Mecánico J&D."
+
+      # Alerta 2: demasiados errores HTTP 500
+      - alert: TallerJDErroresHTTP
+        expr: |
+          (
+            sum(rate(jd_http_requests_total{job="taller-mecanico-jd",status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(jd_http_requests_total{job="taller-mecanico-jd"}[5m])), 0.001)
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Aumento de errores del servidor"
+          description: "Más del 5% de las solicitudes están generando errores HTTP 5xx."
+
+      # Alerta 3: respuestas demasiado lentas
+      - alert: TallerJDRespuestaLenta
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (
+              rate(jd_http_request_duration_seconds_bucket{job="taller-mecanico-jd"}[5m])
+            )
+          ) > 1.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Servidor Taller J&D lento"
+          description: "El 95% de las solicitudes presenta un tiempo de respuesta superior a 1.5 segundos."
+
+      # Alerta 4: Neon pierde conexion
+      - alert: TallerJDBaseDatosDesconectada
+        expr: jd_database_up == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Base de datos Neon desconectada"
+          description: "Taller Mecanico J&D no puede conectarse con PostgreSQL Neon."
+
+      # Alerta 5: no se reciben comprobaciones recientes
+      - alert: TallerJDBaseDatosSinVerificacion
+        expr: time() - jd_database_last_check_timestamp_seconds > 60
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Sin comprobacion reciente de Neon"
+          description: "No se ha actualizado el estado de conexion de la base de datos durante mas de 60 segundos."

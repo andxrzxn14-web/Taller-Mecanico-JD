@@ -7,8 +7,144 @@ const session = require("express-session");
 const path = require("path");
 const crypto = require("crypto");
 const { GoogleGenAI } = require("@google/genai");
-
+const promClient = require("@prometheus-io/client");
 const app = express();
+
+/* ===================== PROMETHEUS ===================== */
+
+// Métricas generales de Node.js.
+promClient.collectDefaultMetrics({
+    prefix: "jd_"
+});
+
+// Contador de solicitudes HTTP.
+const solicitudesHttp = new promClient.Counter({
+    name: "jd_http_requests_total",
+    help: "Total de solicitudes HTTP recibidas por Taller Mecánico J&D.",
+    labelNames: ["method", "status_code"]
+});
+
+// Tiempo de respuesta del servidor.
+const duracionSolicitudesHttp = new promClient.Histogram({
+    name: "jd_http_request_duration_seconds",
+    help: "Tiempo de respuesta de las solicitudes HTTP en segundos.",
+    labelNames: ["method", "status_code"],
+    buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5]
+});
+
+/* ===================== METRICAS DEL TALLER ===================== */
+
+// Total de nuevas órdenes de trabajo.
+const ordenesTrabajoCreadas = new promClient.Counter({
+    name: "jd_work_orders_created_total",
+    help: "Total de órdenes de trabajo creadas correctamente."
+});
+
+// Total de mantenimientos preventivos registrados.
+const mantenimientosPreventivosCreados = new promClient.Counter({
+    name: "jd_preventive_maintenances_created_total",
+    help: "Total de mantenimientos preventivos creados correctamente."
+});
+
+// Estado de conexión con Neon:
+// 1 = conectado, 0 = desconectado.
+
+// Momento de la última comprobación de Neon.
+const ultimaVerificacionBaseDatos = new promClient.Gauge({
+    name: "jd_database_last_check_timestamp_seconds",
+    help: "Fecha Unix de la última comprobación de conexión con Neon."
+});
+
+/* ===================== ALERTAS DE OPERACIONES DEL TALLER ===================== */
+
+async function enviarAlertaEvento({
+    alertname,
+    eventId,
+    summary,
+    description
+}) {
+    const urlAlertmanager = (
+        process.env.ALERTMANAGER_URL || "http://127.0.0.1:9093"
+    ).replace(/\/+$/, "");
+
+    const ahora = new Date();
+
+    const alerta = [{
+        labels: {
+            alertname: String(alertname),
+            job: "taller-mecanico-jd",
+            event_id: String(eventId),
+            severity: "info"
+        },
+        annotations: {
+            summary: String(summary).slice(0, 250),
+            description: String(description).slice(0, 2000)
+        },
+        startsAt: ahora.toISOString(),
+        endsAt: new Date(ahora.getTime() + 10 * 60 * 1000).toISOString(),
+        generatorURL: "http://localhost:9090/alerts"
+    }];
+
+    try {
+        const respuesta = await fetch(
+            `${urlAlertmanager}/api/v2/alerts`,
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(alerta),
+                signal: AbortSignal.timeout(5000)
+            }
+        );
+
+        if (!respuesta.ok) {
+            const detalle = await respuesta.text();
+
+            console.error(
+                "No se pudo enviar la alerta a Alertmanager:",
+                respuesta.status,
+                detalle
+            );
+
+            return false;
+        }
+
+        console.log(
+            "[PROMETHEUS] Evento enviado:",
+            alertname,
+            eventId
+        );
+
+        return true;
+
+    } catch (error) {
+        console.error(
+            "Error comunicando el evento a Alertmanager:",
+            error.message
+        );
+
+        return false;
+    }
+}
+
+// Comprueba la conexión cada vez que Prometheus consulta /metrics.
+const conexionBaseDatos = new promClient.Gauge({
+    name: "jd_database_up",
+    help: "Estado de conexión con Neon: 1 conectado, 0 desconectado.",
+
+    async collect() {
+        try {
+            await pool.query("SELECT 1");
+            this.set(1);
+        } catch (error) {
+            this.set(0);
+        } finally {
+            ultimaVerificacionBaseDatos.set(Date.now() / 1000);
+        }
+    }
+});
+
 
 
 if (!process.env.DATABASE_URL) {
@@ -47,7 +183,81 @@ app.use(express.json({
     verify: (req, res, buffer) => {
         req.rawBody = Buffer.from(buffer);
     }
-}));app.use(express.urlencoded({ extended: true, limit: "1mb" }));
+
+}));
+
+app.use(express.urlencoded({ extended: true, limit: "1mb" }));
+
+// Registrar las solicitudes para Prometheus.
+app.use((req, res, next) => {
+
+    // No contar las consultas de métricas.
+    if (req.path === "/metrics") {
+        return next();
+    }
+
+    const inicio = process.hrtime.bigint();
+
+    res.on("finish", () => {
+        const duracion =
+            Number(process.hrtime.bigint() - inicio) / 1e9;
+
+        const metodo = req.method;
+        const estado = String(res.statusCode);
+
+        solicitudesHttp.labels(metodo, estado).inc();
+
+        duracionSolicitudesHttp
+            .labels(metodo, estado)
+            .observe(duracion);
+    });
+
+    next();
+});
+
+// Endpoint que consultará Prometheus.
+
+app.get("/metrics", async (req, res) => {
+    try {
+        const tokenEsperado = process.env.PROMETHEUS_METRICS_TOKEN;
+        const autorizacion = req.get("authorization") || "";
+
+        const tokenRecibido = autorizacion.startsWith("Bearer ")
+            ? autorizacion.slice(7)
+            : "";
+
+        if (!tokenEsperado) {
+            return res.status(503).send(
+                "Métricas no configuradas."
+            );
+        }
+
+        const esperado = Buffer.from(tokenEsperado);
+        const recibido = Buffer.from(tokenRecibido);
+
+        if (
+            recibido.length !== esperado.length ||
+            !crypto.timingSafeEqual(recibido, esperado)
+        ) {
+            return res.status(401).send("No autorizado.");
+        }
+
+        const metricas = await promClient.register.metrics();
+
+        res.set("Content-Type", promClient.contentType);
+        res.set("Cache-Control", "no-store");
+
+        return res.end(metricas);
+
+    } catch (error) {
+        console.error("Error generando métricas:", error.message);
+
+        return res.status(500).send(
+            "No se pudieron generar las métricas."
+        );
+    }
+});
+
 
 app.use(session({
     name: "jd.sid",
@@ -84,6 +294,10 @@ function preparar() {
 
 // Comprueba que Neon estÃ© disponible antes de atender cualquier API.
 app.use("/api", async (req, res, next) => {
+        // Alertmanager no necesita consultar Neon para enviar alertas.
+    if (req.path === "/alertas/prometheus") {
+        return next();
+    }
     try {
         await preparar();
         next();
@@ -1326,45 +1540,95 @@ app.get("/api/ordenes", requiereSesion, wrap(async (req, res) => {
     })));
 }));
 
-app.post("/api/ordenes", requiereSesion, wrap(async (req, res) => {
+
+/* ===================== REGISTRO DE MANTENIMIENTOS ===================== */
+
+app.post("/api/mantenimientos", requiereSesion, wrap(async (req, res) => {
     const body = req.body || {};
+
     const placa = validarPlaca(body.placa);
-    const sintoma = textoOpcional(body.sintoma, 255);
+    const tipo = textoOpcional(body.tipo, 100);
 
-    if (!sintoma) throw httpError(400, "El sÃ­ntoma / motivo de ingreso es obligatorio.");
+    if (!tipo) {
+        throw httpError(400, "El tipo de mantenimiento es obligatorio.");
+    }
 
-    const estado = ESTADOS_ORDEN.includes(body.estado) ? body.estado : "Pendiente";
-    const prioridad = PRIORIDADES.includes(body.prioridad) ? body.prioridad : "Normal";
+    const estado = ESTADOS_MANT.includes(body.estado)
+        ? body.estado
+        : "Programado";
 
+    const fechaProgramada = /^\d{4}-\d{2}-\d{2}$/.test(body.fechaProgramada || "")
+        ? body.fechaProgramada
+        : null;
+
+    const kmActual = enteroOpcional(body.kmActual);
+    const kmProximo = enteroOpcional(body.kmProximo);
+    const notas = textoOpcional(body.notas, 255);
+
+    // Guardar el mantenimiento en Neon.
     const id = await enTransaccion(async tx => {
         const vehiculoId = await obtenerOCrearVehiculo(tx, {
             placa,
-            cliente: body.cliente,
-            marcaModelo: body.marcaModelo,
-            kilometraje: body.kilometraje
+            kilometraje: kmActual
         });
 
-        const usuarioId = await usuarioPorDefecto(tx);
-        const orden = await tx.query(
-            `INSERT INTO public.ordentrabajo
-                (vehiculo_id, usuario_id, fecha, estado, prioridad)
-             VALUES ($1, $2, NOW(), $3, $4)
-             RETURNING orden_id`,
-            [vehiculoId, usuarioId, estado, prioridad]
-        );
+        const mantenimiento = await tx.query(`
+            INSERT INTO public.mantenimiento (
+                vehiculo_id,
+                fecha,
+                kilometraje,
+                descripcion,
+                tipo,
+                km_proximo,
+                fecha_programada,
+                estado
+            ) VALUES ($1, NOW(), $2, $3, $4, $5, $6::date, $7)
+            RETURNING mantenimiento_id
+        `, [
+            vehiculoId,
+            kmActual,
+            notas,
+            tipo,
+            kmProximo,
+            fechaProgramada,
+            estado
+        ]);
 
-        const ordenId = orden.rows[0].orden_id;
-        await tx.query(
-            `INSERT INTO public.sintoma (orden_id, descripcion)
-             VALUES ($1, $2)`,
-            [ordenId, sintoma]
-        );
-
-        return ordenId;
+        return mantenimiento.rows[0].mantenimiento_id;
     });
 
-    return res.status(201).json({ ok: true, id });
+    // Contabilizar solamente después de guardar correctamente.
+    mantenimientosPreventivosCreados.inc();
+
+    // Preparar los detalles para Alertmanager.
+    const detalleMantenimiento = [
+        `Numero de mantenimiento: ${id}`,
+        `Placa: ${placa}`,
+        `Tipo: ${tipo}`,
+        `Kilometraje actual: ${kmActual ?? "No especificado"}`,
+        `Proximo kilometraje: ${kmProximo ?? "No especificado"}`,
+        `Fecha programada: ${fechaProgramada || "No especificada"}`,
+        `Estado: ${estado}`,
+        `Observaciones: ${notas || "Sin observaciones"}`,
+        `Fecha de registro: ${new Date().toLocaleString("es-PE", {
+            timeZone: "America/Lima"
+        })}`
+    ].join("\n");
+
+    // Enviar notificacion a Alertmanager.
+    void enviarAlertaEvento({
+        alertname: "NuevoMantenimientoPreventivoJD",
+        eventId: id,
+        summary: `Nuevo mantenimiento preventivo - ${placa}`,
+        description: detalleMantenimiento
+    });
+
+    return res.status(201).json({
+        ok: true,
+        id
+    });
 }));
+
 
 app.put("/api/ordenes/:id/estado", requiereSesion, wrap(async (req, res) => {
     const id = idParam(req);
@@ -1572,45 +1836,84 @@ app.get("/api/mantenimientos", requiereSesion, wrap(async (req, res) => {
 
 }));
 
-app.post("/api/mantenimientos", requiereSesion, wrap(async (req, res) => {
+
+app.post("/api/ordenes", requiereSesion, wrap(async (req, res) => {
     const body = req.body || {};
     const placa = validarPlaca(body.placa);
-    const tipo = textoOpcional(body.tipo, 100);
-    if (!tipo) throw httpError(400, "El tipo de mantenimiento es obligatorio.");
+    const sintoma = textoOpcional(body.sintoma, 255);
 
-    const estado = ESTADOS_MANT.includes(body.estado) ? body.estado : "Programado";
-    const fechaProgramada = /^\d{4}-\d{2}-\d{2}$/.test(body.fechaProgramada || "")
-        ? body.fechaProgramada
-        : null;
-    const kmActual = enteroOpcional(body.kmActual);
-    const kmProximo = enteroOpcional(body.kmProximo);
-    const notas = textoOpcional(body.notas, 255);
+    if (!sintoma) {
+        throw httpError(400, "El sintoma / motivo de ingreso es obligatorio.");
+    }
+
+    const estado = ESTADOS_ORDEN.includes(body.estado)
+        ? body.estado
+        : "Pendiente";
+
+    const prioridad = PRIORIDADES.includes(body.prioridad)
+        ? body.prioridad
+        : "Normal";
 
     const id = await enTransaccion(async tx => {
         const vehiculoId = await obtenerOCrearVehiculo(tx, {
             placa,
-            kilometraje: kmActual
+            cliente: body.cliente,
+            marcaModelo: body.marcaModelo,
+            kilometraje: body.kilometraje
         });
 
-        const mantenimiento = await tx.query(`
-            INSERT INTO public.mantenimiento (
-                vehiculo_id,
-                fecha,
-                kilometraje,
-                descripcion,
-                tipo,
-                km_proximo,
-                fecha_programada,
-                estado
-            ) VALUES ($1, NOW(), $2, $3, $4, $5, $6::date, $7)
-            RETURNING mantenimiento_id
-        `, [vehiculoId, kmActual, notas, tipo, kmProximo, fechaProgramada, estado]);
+        const usuarioId = await usuarioPorDefecto(tx);
 
-        return mantenimiento.rows[0].mantenimiento_id;
+        const orden = await tx.query(
+            `INSERT INTO public.ordentrabajo
+                (vehiculo_id, usuario_id, fecha, estado, prioridad)
+             VALUES ($1, $2, NOW(), $3, $4)
+             RETURNING orden_id`,
+            [vehiculoId, usuarioId, estado, prioridad]
+        );
+
+        const ordenId = orden.rows[0].orden_id;
+
+        await tx.query(
+            `INSERT INTO public.sintoma (orden_id, descripcion)
+             VALUES ($1, $2)`,
+            [ordenId, sintoma]
+        );
+
+        return ordenId;
     });
 
-    return res.status(201).json({ ok: true, id });
+    // Contabilizar la nueva orden.
+    ordenesTrabajoCreadas.inc();
+
+    // Preparar informacion para Alertmanager.
+    const detalleOrden = [
+        `Numero de orden: ${id}`,
+        `Placa: ${placa}`,
+        `Cliente: ${String(body.cliente || "No especificado").slice(0, 120)}`,
+        `Vehiculo: ${String(body.marcaModelo || "No especificado").slice(0, 120)}`,
+        `Sintoma: ${sintoma}`,
+        `Kilometraje: ${body.kilometraje || "No especificado"}`,
+        `Prioridad: ${prioridad}`,
+        `Estado: ${estado}`,
+        `Fecha: ${new Date().toLocaleString("es-PE", {
+            timeZone: "America/Lima"
+        })}`
+    ].join("\n");
+
+    void enviarAlertaEvento({
+        alertname: "NuevaOrdenTrabajoJD",
+        eventId: id,
+        summary: `Nueva orden de trabajo #${id} - ${placa}`,
+        description: detalleOrden
+    });
+
+    return res.status(201).json({
+        ok: true,
+        id
+    });
 }));
+
 
 app.put("/api/mantenimientos/:id/estado", requiereSesion, wrap(async (req, res) => {
     const id = idParam(req);
@@ -1807,7 +2110,72 @@ app.get([
     return res.sendFile(path.join(__dirname, "public", "Reportes.html"));
 });
 
-// Recursos estÃ¡ticos y pantallas de acceso pÃºblicas.
+/* ===================== ALERTAS DE PROMETHEUS ===================== */
+
+app.post("/api/alertas/prometheus", (req, res) => {
+    const tokenEsperado = String(
+        process.env.ALERTMANAGER_WEBHOOK_TOKEN || ""
+    );
+
+    const autorizacion = req.get("authorization") || "";
+
+    const tokenRecibido = autorizacion.startsWith("Bearer ")
+        ? autorizacion.slice(7)
+        : "";
+
+    if (!tokenEsperado) {
+        return res.status(503).json({
+            ok: false,
+            mensaje: "El token de Alertmanager no está configurado."
+        });
+    }
+
+    const esperado = Buffer.from(tokenEsperado);
+    const recibido = Buffer.from(tokenRecibido);
+
+    if (
+        recibido.length !== esperado.length ||
+        !crypto.timingSafeEqual(recibido, esperado)
+    ) {
+        return res.status(401).json({
+            ok: false,
+            mensaje: "Autorización no válida."
+        });
+    }
+
+    const alertas = Array.isArray(req.body?.alerts)
+        ? req.body.alerts
+        : [];
+
+    for (const alerta of alertas) {
+        const etiquetas = alerta.labels || {};
+        const detalles = alerta.annotations || {};
+
+        const limpiar = valor =>
+            String(valor || "")
+                .replace(/[\r\n]+/g, " ")
+                .slice(0, 250);
+
+        console.log(
+            "[ALERTMANAGER]",
+            JSON.stringify({
+                estado: limpiar(alerta.status),
+                nombre: limpiar(etiquetas.alertname),
+                severidad: limpiar(etiquetas.severity),
+                descripcion: limpiar(
+                    detalles.summary || detalles.description
+                )
+            })
+        );
+    }
+
+    return res.status(200).json({
+        ok: true,
+        alertasRecibidas: alertas.length
+    });
+});
+
+// Recursos estaticos y pantallas de acceso pÃºblicas.
 app.use(express.static(path.join(__dirname, "public"), { index: false }));
 
 /* ===================== RUTAS NO ENCONTRADAS Y ERRORES ===================== */

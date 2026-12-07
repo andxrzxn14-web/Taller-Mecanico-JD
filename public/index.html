@@ -203,7 +203,7 @@
     Mantenimiento preventivo
   </a>
   
-  <a id="btnReportes" href="/reportes/abrir" class="action">
+  <a id="btnReportes" href="#" class="action">
      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
          stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
       <path d="M12 2v20M2 12h20"/>
@@ -374,59 +374,29 @@ formPinReportes.addEventListener('submit', async (evento) => {
 
 
 <script>
-  const supportButton = document.getElementById('supportButton');
-  const supportMenu = document.getElementById('supportMenu');
-  const supportPlus = document.getElementById('supportPlus');
 
-  supportButton.addEventListener('click', () => {
-    const isOpening = supportMenu.hidden;
+const supportButton = document.getElementById('supportButton');
+const supportMenu = document.getElementById('supportMenu');
+const supportPlus = document.getElementById('supportPlus');
 
-    supportMenu.hidden = !isOpening;
-    supportButton.setAttribute('aria-expanded', String(isOpening));
-    supportPlus.textContent = isOpening ? '×' : '+';
-  });
+if (supportButton && supportMenu && supportPlus) {
+    supportButton.addEventListener('click', () => {
+        const isOpening = supportMenu.hidden;
 
-  document.addEventListener('click', (event) => {
-    if (!event.target.closest('.support-widget')) {
-      supportMenu.hidden = true;
-      supportButton.setAttribute('aria-expanded', 'false');
-      supportPlus.textContent = '+';
-    }
-  });
+        supportMenu.hidden = !isOpening;
+        supportButton.setAttribute('aria-expanded', String(isOpening));
+        supportPlus.textContent = isOpening ? '×' : '+';
+    });
 
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      supportMenu.hidden = true;
-      supportButton.setAttribute('aria-expanded', 'false');
-      supportPlus.textContent = '+';
-      supportButton.focus();
-    }
-  });
+    document.addEventListener('click', (event) => {
+        if (!event.target.closest('.support-widget')) {
+            supportMenu.hidden = true;
+            supportButton.setAttribute('aria-expanded', 'false');
+            supportPlus.textContent = '+';
+        }
+    });
+}
 
-  // Mostrar u ocultar la dirección de correo
-  const openEmailSupport = document.getElementById('openEmailSupport');
-  const emailSupportBox = document.getElementById('emailSupportBox');
-
-  openEmailSupport.addEventListener('click', () => {
-    emailSupportBox.hidden = !emailSupportBox.hidden;
-  });
-
-  // Copiar correo al portapapeles
-  const copySupportEmail = document.getElementById('copySupportEmail');
-  const copyEmailMessage = document.getElementById('copyEmailMessage');
-
-  copySupportEmail.addEventListener('click', async () => {
-    const email = document.getElementById('supportEmail')
-      .textContent.trim();
-
-    try {
-      await navigator.clipboard.writeText(email);
-      copyEmailMessage.textContent = '¡Correo copiado correctamente!';
-    } catch (error) {
-      copyEmailMessage.textContent =
-        'No se pudo copiar automáticamente. Selecciona el correo y cópialo manualmente.';
-    }
-  });
 </script>
 <script src="/logout.js" defer></script>
 

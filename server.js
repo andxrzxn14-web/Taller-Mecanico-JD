@@ -274,6 +274,54 @@ function regenerarSesion(req, datosUsuario, reportesHasta = null) {
     });
 }
 
+/* ===================== ACCESO A REPORTES POR PIN ===================== */
+
+app.post("/api/reportes/abrir", requiereSesion, wrap(async (req, res) => {
+    const usuario = req.session.usuario;
+
+    if (String(usuario.rol || "").trim().toLowerCase() !== "administrador") {
+        throw httpError(403, "Solo el administrador puede acceder a reportes.");
+    }
+
+    const pin = String(req.body?.pin || "").trim();
+    const pinConfigurado = String(process.env.REPORTES_PIN || "").trim();
+
+    if (!/^\d{6}$/.test(pinConfigurado)) {
+        throw httpError(500, "El PIN de reportes no está configurado correctamente.");
+    }
+
+    if (!/^\d{6}$/.test(pin) || pin !== pinConfigurado) {
+        throw httpError(401, "PIN incorrecto.");
+    }
+
+    req.session.reportesHasta = Date.now() + 120000;
+
+    await new Promise((resolve, reject) => {
+        req.session.save(error => {
+            if (error) return reject(error);
+            resolve();
+        });
+    });
+
+    return res.json({
+        ok: true,
+        destino: "/Reportes.html"
+    });
+}));
+
+/* Consultar el tiempo restante de autorización para reportes */
+
+app.get("/api/reportes/estado", requiereReportes, (req, res) => {
+    const hasta = Number(req.session.reportesHasta || 0);
+
+    res.set("Cache-Control", "no-store");
+
+    return res.json({
+        ok: true,
+        hasta
+    });
+});
+
 /* ===================== LOGIN CON DNI Y CONTRASEÃ‘A ===================== */
 
 app.post("/api/login-dni", wrap(async (req, res) => {

@@ -1480,10 +1480,15 @@ app.post("/api/constancias", requiereSesion, wrap(async (req, res) => {
 /* ===================== MANTENIMIENTO PREVENTIVO ===================== */
 
 app.get("/api/mantenimientos", requiereSesion, wrap(async (req, res) => {
+
     const resultado = await pool.query(`
         SELECT
             m.mantenimiento_id AS id,
             v.placa,
+            v.marca,
+            v.modelo,
+            p.nombres,
+            p.apellidos,
             COALESCE(m.tipo, m.descripcion, 'Mantenimiento') AS tipo,
             m.kilometraje AS "kmActual",
             m.km_proximo AS "kmProximo",
@@ -1491,14 +1496,23 @@ app.get("/api/mantenimientos", requiereSesion, wrap(async (req, res) => {
             m.estado,
             m.descripcion AS notas,
             TO_CHAR(m.fecha, 'YYYY-MM-DD') AS fecha
+
         FROM public.mantenimiento m
-        JOIN public.vehiculo v ON v.vehiculo_id = m.vehiculo_id
+
+        JOIN public.vehiculo v
+            ON v.vehiculo_id = m.vehiculo_id
+
+        LEFT JOIN public.propietario p
+            ON p.propietario_id = v.propietario_id
+
         ORDER BY m.fecha DESC, m.mantenimiento_id DESC
     `);
 
     return res.json(resultado.rows.map(m => ({
         id: m.id,
         placa: m.placa,
+        marcaModelo: [m.marca, m.modelo].filter(Boolean).join(" "),
+        cliente: nombreCompleto(m.nombres, m.apellidos) || "Cliente sin registrar",
         tipo: m.tipo,
         kmActual: m.kmActual,
         kmProximo: m.kmProximo,
@@ -1507,6 +1521,7 @@ app.get("/api/mantenimientos", requiereSesion, wrap(async (req, res) => {
         notas: m.notas && m.notas !== m.tipo ? m.notas : "",
         fecha: m.fecha
     })));
+
 }));
 
 app.post("/api/mantenimientos", requiereSesion, wrap(async (req, res) => {

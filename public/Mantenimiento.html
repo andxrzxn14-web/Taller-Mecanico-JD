@@ -9,6 +9,159 @@
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="Mantenimiento.css">
 <link rel="stylesheet" href="responsive.css">
+
+<style>
+.notifications-section {
+    background: transparent;
+}
+
+  .notifications-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+
+  .notifications-heading h2 {
+    margin: 0 0 5px;
+    font-size: 22px;
+  }
+
+  .notifications-heading p {
+    margin: 0;
+    color: #777;
+    font-size: 13px;
+  }
+
+  .notification-count {
+    background: #fff2df;
+    color: #a85b08;
+    padding: 8px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .notifications-list {
+    display: grid;
+    gap: 12px;
+  }
+
+ .notification-card {
+    background: transparent;
+}
+
+  .notification-info {
+    display: grid;
+    gap: 6px;
+  }
+
+  .notification-info strong {
+    font-size: 16px;
+  }
+
+  .notification-info span {
+    color: #777;
+    font-size: 13px;
+  }
+
+  .notification-pending {
+    color: #a85b08 !important;
+    font-weight: 700;
+  }
+
+  .btn-whatsapp-preview {
+    border: none;
+    border-radius: 9px;
+    padding: 11px 15px;
+    background: #208b56;
+    color: white;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .btn-whatsapp-preview:hover {
+    background: #176b41;
+  }
+
+  .notifications-empty {
+    padding: 16px;
+    text-align: center;
+    color: #777;
+    background: #faf8f4;
+    border-radius: 10px;
+  }
+
+  .wa-preview-dialog {
+    width: min(560px, calc(100% - 28px));
+    max-height: 90vh;
+    overflow-y: auto;
+    padding: 22px;
+    border: 1px solid #e8e3da;
+    border-radius: 16px;
+    margin: auto;
+  }
+
+  .wa-preview-dialog::backdrop {
+    background: rgba(0, 0, 0, .55);
+  }
+
+  .wa-preview-dialog h2 {
+    margin-top: 0;
+  }
+
+  .wa-preview-dialog textarea {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 220px;
+    padding: 12px;
+    border: 1px solid #ddd;
+    border-radius: 9px;
+    resize: vertical;
+    font: 14px/1.6 Inter, sans-serif;
+  }
+
+  .wa-preview-note {
+    padding: 12px;
+    margin: 12px 0;
+    border-radius: 9px;
+    background: #fff2df;
+    color: #87500e;
+    font-size: 13px;
+  }
+
+  .wa-preview-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 14px;
+  }
+
+  .wa-preview-actions button {
+    padding: 10px 15px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+
+  @media (max-width: 600px) {
+    .notification-card {
+      align-items: stretch;
+    }
+
+    .btn-whatsapp-preview {
+      width: 100%;
+    }
+
+    .wa-preview-actions button {
+      flex: 1;
+    }
+  }
+</style>
+
 </head>
 <body>
 
@@ -69,6 +222,28 @@
     </div>
   </section>
 
+  <!-- ===== NOTIFICACIONES DE MANTENIMIENTO ===== -->
+  <section class="notifications-section" id="notificationsSection">
+
+    <div class="notifications-heading">
+      <div>
+        <h2>Notificaciones de mantenimiento</h2>
+        <p>Avisos pendientes para los clientes del taller.</p>
+      </div>
+
+      <span class="notification-count" id="notificationCount">
+        0 pendientes
+      </span>
+    </div>
+
+    <div class="notifications-list" id="notificationsList">
+      <p class="notifications-empty">
+        Cargando notificaciones...
+      </p>
+    </div>
+
+  </section>
+
   <!-- ===== LISTA DE MANTENIMIENTOS ===== -->
   <section class="order-list" id="mantList">
     <!-- Las tarjetas se generan dinámicamente aquí -->
@@ -85,6 +260,39 @@
 
   <div class="footnote">SISTEMA WEB INTELIGENTE DE GESTIÓN Y DIAGNÓSTICO — J&amp;D</div>
 </div>
+
+<!-- ===== VISTA PREVIA DE AVISO WHATSAPP ===== -->
+<dialog id="dialogAvisoWhatsApp" class="wa-preview-dialog">
+
+  <h2>Aviso al cliente mediante WhatsApp</h2>
+
+  <p id="waClienteInfo"></p>
+
+  <label for="waMensajePreview">
+    Mensaje personalizado:
+  </label>
+
+  <textarea id="waMensajePreview" readonly></textarea>
+
+  <div class="wa-preview-note">
+    Este mensaje es solamente una vista previa.
+    Todavía no se enviará ningún mensaje por WhatsApp
+    porque Meta no está conectado.
+  </div>
+
+  <div class="wa-preview-actions">
+    <button type="button" id="btnCopiarWhatsApp">
+      Copiar mensaje
+    </button>
+
+    <button type="button" id="btnCerrarWhatsApp">
+      Cerrar
+    </button>
+  </div>
+
+  <p id="waEstadoCopia" aria-live="polite"></p>
+
+</dialog>
 
 <!-- ===== MODAL: MANTENIMIENTO PREVENTIVO ===== -->
 <div class="modal-overlay" id="modalMantenimiento" aria-hidden="true">
@@ -215,6 +423,271 @@
     setTimeout(() => toast.classList.remove('show'), 3200);
   }
 
+  /* ==========================================
+     NOTIFICACIONES Y VISTA PREVIA WHATSAPP
+  ========================================== */
+
+  const notificationsList =
+    document.getElementById('notificationsList');
+
+  const notificationCount =
+    document.getElementById('notificationCount');
+
+  const dialogAvisoWhatsApp =
+    document.getElementById('dialogAvisoWhatsApp');
+
+  const waClienteInfo =
+    document.getElementById('waClienteInfo');
+
+  const waMensajePreview =
+    document.getElementById('waMensajePreview');
+
+  const waEstadoCopia =
+    document.getElementById('waEstadoCopia');
+
+
+  // Devuelve el primer texto disponible.
+  function primerTexto(...valores) {
+    for (const valor of valores) {
+      if (
+        typeof valor === 'string' ||
+        typeof valor === 'number'
+      ) {
+        const texto = String(valor).trim();
+
+        if (texto) return texto;
+      }
+    }
+
+    return '';
+  }
+
+
+  // Obtiene datos del cliente y del vehículo,
+  // siempre que la API los proporcione.
+  function obtenerDatosAviso(m) {
+    const propietario =
+      m.propietario && typeof m.propietario === 'object'
+        ? m.propietario
+        : {};
+
+    const cliente =
+      m.cliente && typeof m.cliente === 'object'
+        ? m.cliente
+        : {};
+
+    const vehiculo =
+      m.vehiculo && typeof m.vehiculo === 'object'
+        ? m.vehiculo
+        : {};
+
+    const nombrePropietario = [
+      propietario.nombres,
+      propietario.apellidos
+    ].filter(Boolean).join(' ');
+
+    const nombreCliente = primerTexto(
+      m.nombreCliente,
+      m.clienteNombre,
+      m.nombrePropietario,
+      m.propietarioNombre,
+      cliente.nombreCompleto,
+      cliente.nombres,
+      nombrePropietario,
+      typeof m.cliente === 'string' ? m.cliente : '',
+      typeof m.propietario === 'string' ? m.propietario : ''
+    );
+
+    const marcaModelo = [
+      m.marca,
+      m.modelo
+    ].filter(Boolean).join(' ');
+
+    const modeloVehiculo = primerTexto(
+      m.marcaModelo,
+      m.modeloVehiculo,
+      m.vehiculoModelo,
+      vehiculo.marcaModelo,
+      vehiculo.modelo,
+      [vehiculo.marca, vehiculo.modelo]
+        .filter(Boolean).join(' '),
+      marcaModelo
+    );
+
+    return {
+      nombreCliente,
+      modeloVehiculo
+    };
+  }
+
+
+  // Construye una tarjeta de notificación.
+  function crearNotificacion(m) {
+    const tarjeta = document.createElement('article');
+    tarjeta.className = 'notification-card';
+
+    const informacion = document.createElement('div');
+    informacion.className = 'notification-info';
+
+    const placa = document.createElement('strong');
+    placa.textContent = 'Vehículo: ' + (m.placa || 'Sin placa');
+
+    const tipo = document.createElement('span');
+    tipo.textContent = 'Servicio: ' + (m.tipo || 'No especificado');
+
+    const fecha = document.createElement('span');
+    fecha.textContent =
+      'Fecha programada: ' + formatearFecha(m.fechaProgramada);
+
+    const datos = obtenerDatosAviso(m);
+
+    const cliente = document.createElement('span');
+    cliente.textContent =
+      'Cliente: ' + (datos.nombreCliente || 'No disponible');
+
+    const vehiculo = document.createElement('span');
+    vehiculo.textContent =
+      'Modelo: ' + (datos.modeloVehiculo || 'No disponible');
+
+    const estado = document.createElement('span');
+    estado.className = 'notification-pending';
+    estado.textContent = 'Aviso pendiente de envío';
+
+    informacion.append(
+      placa,
+      tipo,
+      fecha,
+      cliente,
+      vehiculo,
+      estado
+    );
+
+    const boton = document.createElement('button');
+    boton.type = 'button';
+    boton.className = 'btn-whatsapp-preview';
+    boton.textContent = 'Avisar al cliente mediante WhatsApp';
+    boton.dataset.whatsappId = String(m.id);
+
+    tarjeta.append(informacion, boton);
+
+    return tarjeta;
+  }
+
+
+  // Muestra los mantenimientos que requieren atención.
+  function renderNotificaciones() {
+    if (!notificationsList || !notificationCount) return;
+
+    notificationsList.replaceChildren();
+
+    const pendientes = mantenimientos.filter(
+      m => estadoReal(m) !== 'Realizado'
+    );
+
+    notificationCount.textContent =
+      pendientes.length + (pendientes.length === 1
+        ? ' pendiente'
+        : ' pendientes');
+
+    if (pendientes.length === 0) {
+      const vacio = document.createElement('p');
+      vacio.className = 'notifications-empty';
+      vacio.textContent =
+        'No hay notificaciones pendientes de mantenimiento.';
+
+      notificationsList.appendChild(vacio);
+      return;
+    }
+
+    pendientes.forEach(m => {
+      notificationsList.appendChild(
+        crearNotificacion(m)
+      );
+    });
+  }
+
+
+  // Abre la vista previa del mensaje personalizado.
+  if (notificationsList) {
+    notificationsList.addEventListener('click', (evento) => {
+      const boton = evento.target.closest('.btn-whatsapp-preview');
+
+      if (!boton) return;
+
+      const mantenimiento = mantenimientos.find(
+        m => String(m.id) === boton.dataset.whatsappId
+      );
+
+      if (!mantenimiento) {
+        showToast('No se encontró el mantenimiento seleccionado.');
+        return;
+      }
+
+      const datos = obtenerDatosAviso(mantenimiento);
+
+      const nombre = datos.nombreCliente || 'cliente';
+      const modelo = datos.modeloVehiculo || 'tu vehículo';
+      const placa = mantenimiento.placa || 'No registrada';
+
+      const fecha = mantenimiento.fechaProgramada
+        ? formatearFecha(mantenimiento.fechaProgramada)
+        : 'fecha por coordinar';
+
+      const mensaje =
+`Hola, ${nombre}. 👋
+
+Te saludamos de Taller Mecánico J&D.
+
+Te recordamos que el mantenimiento preventivo de tu vehículo ${modelo}, con placa ${placa}, está programado para el día ${fecha}.
+
+¿Deseas confirmar tu asistencia al taller?
+
+¡Gracias por confiar en nosotros! 🚗🔧`;
+
+      waClienteInfo.textContent =
+        'Cliente: ' + nombre +
+        ' | Vehículo: ' + modelo +
+        ' | Placa: ' + placa;
+
+      waMensajePreview.value = mensaje;
+      waEstadoCopia.textContent = '';
+
+      dialogAvisoWhatsApp.showModal();
+    });
+  }
+
+
+  // Copia el mensaje, pero no lo envía.
+  document.getElementById('btnCopiarWhatsApp')
+    .addEventListener('click', async () => {
+      const mensaje = waMensajePreview.value;
+
+      try {
+        await navigator.clipboard.writeText(mensaje);
+        waEstadoCopia.textContent =
+          'Mensaje copiado correctamente. No se ha enviado.';
+      } catch (error) {
+        waMensajePreview.focus();
+        waMensajePreview.select();
+
+        waEstadoCopia.textContent =
+          'Selecciona el texto y cópialo manualmente. No se ha enviado.';
+      }
+    });
+
+
+  // Cierra la vista previa.
+  document.getElementById('btnCerrarWhatsApp')
+    .addEventListener('click', () => {
+      dialogAvisoWhatsApp.close();
+    });
+
+  dialogAvisoWhatsApp.addEventListener('click', (evento) => {
+    if (evento.target === dialogAvisoWhatsApp) {
+      dialogAvisoWhatsApp.close();
+    }
+  });
+
   /* ===================== CREAR MANTENIMIENTO ===================== */
   const formMantenimiento = document.getElementById('formMantenimiento');
   formMantenimiento.addEventListener('submit', async function(e){
@@ -332,10 +805,13 @@
       empty.style.display = 'flex';
       empty.querySelector('p').textContent = 'Ningún mantenimiento coincide con tu búsqueda';
       empty.querySelector('span').textContent = 'Prueba con otro filtro o término';
-    } else {
+      } else {
       empty.style.display = 'none';
       filtradas.forEach(m => list.appendChild(crearCardMantenimiento(m)));
     }
+
+    // Actualizar también las notificaciones.
+    renderNotificaciones();
   }
 
   document.getElementById('mantList').addEventListener('change', async (e) => {
